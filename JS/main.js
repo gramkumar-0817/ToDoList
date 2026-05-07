@@ -1,200 +1,219 @@
 // Selectors
 
+const todoForm = document.getElementById('todo-form');
 const toDoInput = document.querySelector('.todo-input');
-const toDoBtn = document.querySelector('.todo-btn');
 const toDoList = document.querySelector('.todo-list');
 const standardTheme = document.querySelector('.standard-theme');
 const lightTheme = document.querySelector('.light-theme');
 const darkerTheme = document.querySelector('.darker-theme');
+const inputError = document.getElementById('input-error');
 
+let savedTheme;
+
+const STORAGE_KEY = 'todos';
+
+function newId() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+    return `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+}
+
+function loadTodosRaw() {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+/** Returns normalized todo objects and persists migration from legacy string[] */
+function loadTodos() {
+    const parsed = loadTodosRaw();
+    let needsPersist = false;
+    const todos = parsed
+        .map((item) => {
+            if (typeof item === 'string') {
+                needsPersist = true;
+                return { id: newId(), text: item };
+            }
+            if (item && typeof item === 'object' && typeof item.text === 'string') {
+                const id = typeof item.id === 'string' && item.id ? item.id : newId();
+                if (!item.id) needsPersist = true;
+                return { id, text: item.text };
+            }
+            needsPersist = true;
+            return { id: newId(), text: '' };
+        })
+        .filter((t) => t.text.trim().length > 0);
+
+    if (needsPersist || todos.length !== parsed.length) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
+    }
+    return todos;
+}
+
+function persistTodos(todos) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
+}
+
+function showInputError(message) {
+    if (!inputError) return;
+    inputError.textContent = message;
+    inputError.hidden = false;
+}
+
+function clearInputError() {
+    if (!inputError) return;
+    inputError.textContent = '';
+    inputError.hidden = true;
+}
 
 // Event Listeners
 
-toDoBtn.addEventListener('click', addToDo);
+todoForm.addEventListener('submit', addToDo);
 toDoList.addEventListener('click', deletecheck);
-document.addEventListener("DOMContentLoaded", getTodos);
+toDoInput.addEventListener('input', clearInputError);
+
 standardTheme.addEventListener('click', () => changeTheme('standard'));
 lightTheme.addEventListener('click', () => changeTheme('light'));
 darkerTheme.addEventListener('click', () => changeTheme('darker'));
 
-// Check if one theme has been set previously and apply it (or std theme if not found):
-let savedTheme = localStorage.getItem('savedTheme');
-savedTheme === null ?
-    changeTheme('standard')
-    : changeTheme(localStorage.getItem('savedTheme'));
+// Apply stored theme before restoring todos (needed for correct CSS classes on items).
+const storedTheme = localStorage.getItem('savedTheme');
+storedTheme === null ? changeTheme('standard') : changeTheme(storedTheme);
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', getTodos);
+} else {
+    getTodos();
+}
 
 // Functions;
 function addToDo(event) {
-    // Prevents form from submitting / Prevents form from relaoding;
     event.preventDefault();
 
-    // toDo DIV;
-    const toDoDiv = document.createElement("div");
-    toDoDiv.classList.add('todo', `${savedTheme}-todo`);
-
-    // Create LI
-    const newToDo = document.createElement('li');
-    if (toDoInput.value === '') {
-            alert("You must write something!");
-        } 
-    else {
-        // newToDo.innerText = "hey";
-        newToDo.innerText = toDoInput.value;
-        newToDo.classList.add('todo-item');
-        toDoDiv.appendChild(newToDo);
-
-        // Adding to local storage;
-        savelocal(toDoInput.value);
-
-        // check btn;
-        const checked = document.createElement('button');
-        checked.innerHTML = '<i class="fas fa-check"></i>';
-        checked.classList.add('check-btn', `${savedTheme}-button`);
-        toDoDiv.appendChild(checked);
-        // delete btn;
-        const deleted = document.createElement('button');
-        deleted.innerHTML = '<i class="fas fa-trash"></i>';
-        deleted.classList.add('delete-btn', `${savedTheme}-button`);
-        toDoDiv.appendChild(deleted);
-
-        // Append to list;
-        toDoList.appendChild(toDoDiv);
-
-        // CLearing the input;
-        toDoInput.value = '';
+    const value = toDoInput.value.trim();
+    if (value === '') {
+        showInputError('You must write something!');
+        toDoInput.focus();
+        return;
     }
+    clearInputError();
 
-}   
+    const id = newId();
+    const todos = loadTodos();
+    todos.push({ id, text: value });
+    persistTodos(todos);
 
+    const toDoLi = createTodoElement(value, id);
+    toDoList.appendChild(toDoLi);
 
-function deletecheck(event){
-
-    // console.log(event.target);
-    const item = event.target;
-
-    // delete
-    if(item.classList[0] === 'delete-btn')
-    {
-        // item.parentElement.remove();
-        // animation
-        item.parentElement.classList.add("fall");
-
-        //removing local todos;
-        removeLocalTodos(item.parentElement);
-
-        item.parentElement.addEventListener('transitionend', function(){
-            item.parentElement.remove();
-        })
-    }
-
-    // check
-    if(item.classList[0] === 'check-btn')
-    {
-        item.parentElement.classList.toggle("completed");
-    }
-
-
+    toDoInput.value = '';
 }
 
+function createTodoElement(text, id) {
+    const toDoLi = document.createElement('li');
+    toDoLi.classList.add('todo', `${savedTheme}-todo`);
+    toDoLi.dataset.id = id;
 
-// Saving to local storage:
-function savelocal(todo){
-    //Check: if item/s are there;
-    let todos;
-    if(localStorage.getItem('todos') === null) {
-        todos = [];
-    }
-    else {
-        todos = JSON.parse(localStorage.getItem('todos'));
-    }
+    const textSpan = document.createElement('span');
+    textSpan.innerText = text;
+    textSpan.classList.add('todo-item');
+    toDoLi.appendChild(textSpan);
 
-    todos.push(todo);
-    localStorage.setItem('todos', JSON.stringify(todos));
+    const checked = document.createElement('button');
+    checked.type = 'button';
+    checked.innerHTML = '<i class="fas fa-check"></i>';
+    checked.classList.add('check-btn', `${savedTheme}-button`);
+    checked.setAttribute('aria-label', 'Mark complete');
+    toDoLi.appendChild(checked);
+
+    const deleted = document.createElement('button');
+    deleted.type = 'button';
+    deleted.innerHTML = '<i class="fas fa-trash"></i>';
+    deleted.classList.add('delete-btn', `${savedTheme}-button`);
+    deleted.setAttribute('aria-label', 'Delete task');
+    toDoLi.appendChild(deleted);
+
+    return toDoLi;
 }
 
+function deletecheck(event) {
+    const deleteBtn = event.target.closest('.delete-btn');
+    const checkBtn = event.target.closest('.check-btn');
 
+    if (deleteBtn) {
+        const todoEl = deleteBtn.closest('.todo');
+        todoEl.classList.add('fall');
+
+        removeLocalTodos(todoEl.dataset.id);
+
+        todoEl.addEventListener(
+            'transitionend',
+            function onEnd() {
+                todoEl.remove();
+            },
+            { once: true }
+        );
+    }
+
+    if (checkBtn) {
+        checkBtn.closest('.todo').classList.toggle('completed');
+    }
+}
 
 function getTodos() {
-    //Check: if item/s are there;
-    let todos;
-    if(localStorage.getItem('todos') === null) {
-        todos = [];
-    }
-    else {
-        todos = JSON.parse(localStorage.getItem('todos'));
-    }
+    const todos = loadTodos();
 
-    todos.forEach(function(todo) {
-        // toDo DIV;
-        const toDoDiv = document.createElement("div");
-        toDoDiv.classList.add("todo", `${savedTheme}-todo`);
-
-        // Create LI
-        const newToDo = document.createElement('li');
-        
-        newToDo.innerText = todo;
-        newToDo.classList.add('todo-item');
-        toDoDiv.appendChild(newToDo);
-
-        // check btn;
-        const checked = document.createElement('button');
-        checked.innerHTML = '<i class="fas fa-check"></i>';
-        checked.classList.add("check-btn", `${savedTheme}-button`);
-        toDoDiv.appendChild(checked);
-        // delete btn;
-        const deleted = document.createElement('button');
-        deleted.innerHTML = '<i class="fas fa-trash"></i>';
-        deleted.classList.add("delete-btn", `${savedTheme}-button`);
-        toDoDiv.appendChild(deleted);
-
-        // Append to list;
-        toDoList.appendChild(toDoDiv);
+    todos.forEach(function (todo) {
+        const toDoLi = createTodoElement(todo.text, todo.id);
+        toDoList.appendChild(toDoLi);
     });
 }
 
-
-function removeLocalTodos(todo){
-    //Check: if item/s are there;
-    let todos;
-    if(localStorage.getItem('todos') === null) {
-        todos = [];
-    }
-    else {
-        todos = JSON.parse(localStorage.getItem('todos'));
-    }
-
-    const todoIndex =  todos.indexOf(todo.children[0].innerText);
-    // console.log(todoIndex);
-    todos.splice(todoIndex, 1);
-    // console.log(todos);
-    localStorage.setItem('todos', JSON.stringify(todos));
+function removeLocalTodos(id) {
+    if (!id) return;
+    const todos = loadTodos().filter((t) => t.id !== id);
+    persistTodos(todos);
 }
 
 // Change theme function:
 function changeTheme(color) {
     localStorage.setItem('savedTheme', color);
-    savedTheme = localStorage.getItem('savedTheme');
+    savedTheme = color;
 
     document.body.className = color;
-    // Change blinking cursor for darker theme:
-    color === 'darker' ? 
-        document.getElementById('title').classList.add('darker-title')
+
+    [standardTheme, lightTheme, darkerTheme].forEach((btn) => {
+        const isActive =
+            (btn.classList.contains('standard-theme') && color === 'standard') ||
+            (btn.classList.contains('light-theme') && color === 'light') ||
+            (btn.classList.contains('darker-theme') && color === 'darker');
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
+
+    color === 'darker'
+        ? document.getElementById('title').classList.add('darker-title')
         : document.getElementById('title').classList.remove('darker-title');
 
-    document.querySelector('input').className = `${color}-input`;
-    // Change todo color without changing their status (completed or not):
-    document.querySelectorAll('.todo').forEach(todo => {
-        Array.from(todo.classList).some(item => item === 'completed') ? 
-            todo.className = `todo ${color}-todo completed`
-            : todo.className = `todo ${color}-todo`;
+    document.querySelector('.todo-input').className = `${color}-input todo-input`;
+
+    document.querySelectorAll('.todo').forEach((todo) => {
+        Array.from(todo.classList).some((item) => item === 'completed')
+            ? (todo.className = `todo ${color}-todo completed`)
+            : (todo.className = `todo ${color}-todo`);
     });
-    // Change buttons color according to their type (todo, check or delete):
-    document.querySelectorAll('button').forEach(button => {
-        Array.from(button.classList).some(item => {
+
+    document.querySelectorAll('button').forEach((button) => {
+        Array.from(button.classList).some((item) => {
             if (item === 'check-btn') {
-              button.className = `check-btn ${color}-button`;  
+                button.className = `check-btn ${color}-button`;
             } else if (item === 'delete-btn') {
-                button.className = `delete-btn ${color}-button`; 
+                button.className = `delete-btn ${color}-button`;
             } else if (item === 'todo-btn') {
                 button.className = `todo-btn ${color}-button`;
             }
